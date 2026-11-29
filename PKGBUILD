@@ -1,4 +1,4 @@
-# Maintainer: Rachel Litjens
+# Maintainer: Réka Litjens
 pkgname=ember
 pkgver=3.0
 pkgrel=1
