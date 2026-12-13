@@ -11,7 +11,7 @@ require 'set'
 require 'shellwords'
 
 module Ember
-  VERSION   = '3.0-1'
+  VERSION   = '3.1-1'
   CACHE     = File.join(ENV['XDG_CACHE_HOME'] || File.join(Dir.home, '.cache'), 'ember')
   PKG_DIR   = File.join(CACHE, 'pkg')    # built AUR packages
   BUILD_DIR = File.join(CACHE, 'build')  # AUR git clones + downloaded sources
@@ -568,10 +568,18 @@ module Ember
   # CLI 
   class CLI
     def initialize(argv)
-      @opts = { yes: false, keep: false, review: false, verbose: false, help: false, version: false, query: false }
+      @opts = { yes: false, keep: false, review: false, verbose: false, help: false, version: false, query: false, ignore: [], parse_error: nil }
       @rest = []
-      argv.each do |a|
+      args = argv.dup
+      until args.empty?
+        a = args.shift
         case a
+        when '--ignore'
+          commands = %w[update upgrade install ins add local -U remove rm uninstall del -R purge search find clean help version list]
+          packages = []
+          packages << args.shift while !args.empty? && !args.first.start_with?('-') && !commands.include?(args.first)
+          @opts[:parse_error] = '--ignore requires at least one package name' if packages.empty?
+          @opts[:ignore].concat(packages)
         when '-y', '--yes', '--assume-yes', '--noconfirm' then @opts[:yes] = true
         when '--keep-deps'                                then @opts[:keep] = true
         when '--review'                                   then @opts[:review] = true
@@ -585,6 +593,7 @@ module Ember
     end
 
     def run
+      raise Error, @opts[:parse_error] if @opts[:parse_error]
       return usage if @opts[:help]
       return puts("ember #{VERSION}") if @opts[:version]
       return query_packages(@rest) if @opts[:query]
@@ -644,6 +653,7 @@ module Ember
           --keep-deps        Keep AUR build dependencies after building
           --review           Read each PKGBUILD in your pager before anything is built
           --verbose          Show the full build and install output as it happens
+          --ignore <package…>  Ignore one or more packages during upgrades
           -h, --help         Show this help
           -v, --version      Show the version
       TXT
@@ -822,35 +832,42 @@ module Ember
       auth!
       sync_databases if refresh
 
-      repo_up, resolved = UI.spin('Calculating upgrades') { repo_upgrades }
+      repo_up, resolved = UI.spin('Calculating upgrades') { repo_upgrades(@opts[:ignore]) }
       aur_old = {}
-      planner = UI.spin('Checking the AUR') { aur_planner(aur_old, extra) }
+      planner = UI.spin('Checking the AUR') { aur_planner(aur_old, extra, ignore: @opts[:ignore]) }
       check_planner(planner)
 
-      res = transact(planner: planner, repo_up: repo_up, resolved_up: resolved, aur_old: aur_old)
+      res = transact(planner: planner, repo_up: repo_up, resolved_up: resolved, aur_old: aur_old,
+                     ignore: @opts[:ignore])
       return unless res == :aborted
 
       UI.warn('Databases were refreshed but nothing was upgraded — run `ember` again before installing anything.')
     end
 
-    def repo_upgrades
+    def repo_upgrades(ignore = [])
       ups = {}
       Sh.out('pacman', '-Qu').each_line do |l|
         next if l.include?('[ignored]')
 
         n, o, _, nw = l.split
+        next if ignore.include?(n)
+
         ups[n] = [o, nw] if nw
       end
       return [ups, []] if ups.empty?
 
-      names = Sh.out('pacman', '-Sup', '--noconfirm', '--print-format', '%n').lines.map(&:strip).reject(&:empty?)
+      ignore_args = ignore.flat_map { |n| ['--ignore', n] }
+      names = Sh.out('pacman', '-Sup', *ignore_args, '--noconfirm', '--print-format', '%n').lines.map(&:strip).reject(&:empty?)
       [ups, (ups.keys + names).uniq]
     end
 
-    def aur_planner(aur_old, extra = [])
+    def aur_planner(aur_old, extra = [], ignore: [])
       foreign = Sh.out('pacman', '-Qm').lines.map(&:split).select { |a| a.size == 2 }.to_h
       infos = Aur.info(foreign.keys)
-      ups = infos.select { |i| Sh.out('vercmp', foreign[i['Name']], i['Version']).strip.to_i.negative? }
+      ups = infos.select do |i|
+        !ignore.include?(i['Name']) &&
+          Sh.out('vercmp', foreign[i['Name']], i['Version']).strip.to_i.negative?
+      end
       ups.each { |i| aur_old[i['Name']] = foreign[i['Name']] }
       Planner.new(extra, force_aur: ups.map { |i| i['Name'] }).resolve
     rescue Error => e
@@ -858,7 +875,7 @@ module Ember
       Planner.new(extra).resolve
     end
 
-    def transact(planner:, repo_up: {}, resolved_up: [], aur_old: {})
+    def transact(planner:, repo_up: {}, resolved_up: [], aur_old: {}, ignore: [])
       nodes = planner.ordered
       check_tools! unless nodes.empty?
 
@@ -938,7 +955,7 @@ module Ember
 
       auth!
       review_all(nodes) if @opts[:review] && !nodes.empty?
-      execute(planner: planner, nodes: nodes, repo_up: repo_up)
+      execute(planner: planner, nodes: nodes, repo_up: repo_up, ignore: ignore)
       UI.ok('Done.')
       :done
     end
@@ -964,10 +981,11 @@ module Ember
       [/\ACleaning up/, 'cleaning up']
     ].freeze
 
-    def execute(planner:, nodes:, repo_up:)
+    def execute(planner:, nodes:, repo_up:, ignore: [])
       unless repo_up.empty?
         UI.step 'Upgrading system packages'
-        su('pacman', '-Su', '--noconfirm', *@ask) or raise Error, 'System upgrade failed'
+        ignore_args = ignore.flat_map { |n| ['--ignore', n] }
+        su('pacman', '-Su', '--noconfirm', *ignore_args, *@ask) or raise Error, 'System upgrade failed'
       end
 
       # With AUR builds in the mix, repo packages nobody needs for building

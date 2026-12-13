@@ -1,10 +1,11 @@
-.TH EMBER 8 "October 28, 2026" "ember 3.0-1" "Ember Manual"
+.TH EMBER 8 "December 13, 2026" "ember 3.1-1" "Ember Manual"
 .SH NAME
 ember \- AUR helper and pacman wrapper for Arch Linux
 .SH SYNOPSIS
 .B ember
 .RB [ \-y ]
 .RB [ \-\-keep\-deps ]
+.RB [ \-\-ignore ]
 .RB [ \-\-review ]
 .br
 .B ember
@@ -209,6 +210,9 @@ are accepted as well.
 .TP
 .B \-\-keep\-deps
 Do not remove AUR build dependencies after building.
+.TP
+.B \-\-ignore
+Ignore a package while doing doing a system update.
 .TP
 .B \-\-review
 Before anything is upgraded, installed or built, open every AUR
