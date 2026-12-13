@@ -653,7 +653,7 @@ module Ember
           --keep-deps        Keep AUR build dependencies after building
           --review           Read each PKGBUILD in your pager before anything is built
           --verbose          Show the full build and install output as it happens
-          --ignore <package…>  Ignore one or more packages during upgrades
+          --ignore [pkg…]    Ignore one or more packages during upgrades
           -h, --help         Show this help
           -v, --version      Show the version
       TXT
